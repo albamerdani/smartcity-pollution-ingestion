@@ -26,7 +26,7 @@ def health_ready(request):
     if request.method!='GET':return JsonResponse({'detail':'Method not allowed'},status=405)
     try:
         with connection.cursor() as cur:
-            cur.execute("SELECT table_name, column_name FROM information_schema.columns WHERE table_schema='smartcity'")
+            cur.execute("SELECT table_name, column_name FROM information_schema.columns WHERE table_schema='smart_city_schema'")
             present=set(cur.fetchall())
     except DatabaseError:
         return JsonResponse({'status':'error','database':'unavailable'},status=503)
@@ -46,7 +46,7 @@ def ingest(request):
     hashed=hashlib.sha256(token.encode()).hexdigest()
     try:
         with connection.cursor() as cur:
-            cur.execute('SELECT id, token_hash FROM smartcity.api_users WHERE is_active=true')
+            cur.execute('SELECT id, token_hash FROM smart_city_schema.api_users WHERE is_active=true')
             matched=next((id for id,stored in cur.fetchall() if hmac.compare_digest(stored,hashed)),None)
         if matched is None:return JsonResponse({'detail':'Invalid API key'},status=401)
         if len(request.body)>int(os.getenv('API_MAX_BODY_BYTES','262144')):
@@ -56,7 +56,7 @@ def ingest(request):
         try: result=ingest_payload(payload,matched,request.path)
         except IngestError as exc:return JsonResponse({'detail':str(exc)},status=422)
         with connection.cursor() as cur:
-            cur.execute('UPDATE smartcity.api_users SET last_used_at=now() WHERE id=%s',[matched])
+            cur.execute('UPDATE smart_city_schema.api_users SET last_used_at=now() WHERE id=%s',[matched])
         # Always 200; original sensor send_to_api and offline replay use 200 as success.
         return JsonResponse(result,status=200)
     except DatabaseError:
