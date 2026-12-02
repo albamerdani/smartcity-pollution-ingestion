@@ -1,6 +1,7 @@
 """Transactional, idempotent ingest into pre-existing PostgreSQL 16 / TimescaleDB schema."""
 import json
 import math
+import os
 import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -20,6 +21,25 @@ TEXT_FIELDS = {'uv_digital_state','rain_digital_state'}
 
 class IngestError(ValueError):
     pass
+
+
+def bridge_usernames():
+    """API users allowed to submit events on behalf of any node.
+
+    Opt-in (INGEST_BRIDGE_USERNAMES=mqtt-bridge). Meant for a trusted relay
+    such as the web application's MQTT listener; ordinary node keys remain
+    scoped to their own node.
+    """
+    return {u.strip() for u in os.getenv('INGEST_BRIDGE_USERNAMES', '').split(',') if u.strip()}
+
+
+def _duplicate_or_conflict(previous, payload, event_id, node_name):
+    prev = previous[0]
+    if isinstance(prev, str):
+        prev = json.loads(prev)
+    if prev != payload:
+        raise IngestError('event_id already exists with different payload')
+    return {'event_id': str(event_id), 'status': 'duplicate', 'node_name': node_name}
 
 def parse_timestamp(value):
     if not isinstance(value, str) or not value.strip():
@@ -108,16 +128,12 @@ def ingest_payload(payload, api_user_id, endpoint='/api/v1/ingest/'):
             # A credential is scoped to its own node; avoids one node impersonating another.
             cur.execute('SELECT username FROM smart_city_schema.api_users WHERE id=%s AND is_active=true', [api_user_id])
             row=cur.fetchone()
-            if not row or row[0] != node_name:
+            if not row or (row[0] != node_name and row[0] not in bridge_usernames()):
                 raise IngestError('API credential is not authorized for node')
             cur.execute('SELECT raw_payload_json FROM smart_city_schema.ingest_events WHERE id=%s', [event_id])
             previous=cur.fetchone()
             if previous:
-                prev=previous[0]
-                if isinstance(prev,str): prev=json.loads(prev)
-                if prev != payload:
-                    raise IngestError('event_id already exists with different payload')
-                return {'event_id':str(event_id),'status':'duplicate','node_name':node_name}
+                return _duplicate_or_conflict(previous, payload, event_id, node_name)
             city_id=None
             if city_name:
                 cur.execute('INSERT INTO smart_city_schema.cities (city_name,country_name) VALUES (%s,%s) ON CONFLICT (city_name) DO UPDATE SET country_name=EXCLUDED.country_name RETURNING id',
@@ -156,11 +172,18 @@ def ingest_payload(payload, api_user_id, endpoint='/api/v1/ingest/'):
             node_id=cur.fetchone()[0]
             cur.execute('''INSERT INTO smart_city_schema.ingest_events
                 (id,node_id,node_name,node_external_id,source_type,event_time,received_at,received_at_text,gateway_id,rssi,snr,fcnt,raw_payload_json,raw_sensor_json,decoded_payload_json,api_user_id,api_endpoint,http_status_code,parse_status)
-                VALUES (%s,%s,%s,%s,'raspberry_pi_api',%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s,200,'parsed')''',
+                VALUES (%s,%s,%s,%s,'raspberry_pi_api',%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s,200,'parsed')
+                ON CONFLICT (id) DO NOTHING RETURNING id''',
                 [event_id,node_id,node_name,node_obj.get('node_external_id') or node_name,measured_at,received_at,received_text,
                  gateway_id,measurement['rssi'],measurement['snr'],measurement['fcnt'],json.dumps(payload),
                  json.dumps(payload.get('raw_sensor_data')) if payload.get('raw_sensor_data') is not None else None,
                  json.dumps(decoded),api_user_id,endpoint])
+            if cur.fetchone() is None:
+                # The same event arrived concurrently (e.g. HTTP POST and an MQTT
+                # relay of the same reading). PostgreSQL made this insert wait for
+                # the other transaction; report a duplicate instead of a 503.
+                cur.execute('SELECT raw_payload_json FROM smart_city_schema.ingest_events WHERE id=%s', [event_id])
+                return _duplicate_or_conflict(cur.fetchone(), payload, event_id, node_name)
             names=['measured_at','ingest_id','node_id','source_type','received_at','gateway_id']+list(MEASUREMENT_FIELDS)+['decoded_payload_json']
             # Parameters are static allowlisted columns only.
             vals=[measured_at,event_id,node_id,'raspberry_pi_api',received_at,gateway_id]+[measurement[k] for k in MEASUREMENT_FIELDS]+[json.dumps(decoded)]

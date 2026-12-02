@@ -13,6 +13,29 @@ def health(request):
     if request.method!='GET':return JsonResponse({'detail':'Method not allowed'},status=405)
     return JsonResponse({'status':'ok'})
 
+
+REQUIRED_COLUMNS=(('environmental_measurements','gateway_id'),('environmental_measurements','measured_at'),
+                  ('ingest_events','raw_payload_json'),('api_users','token_hash'),('nodes','node_name'))
+
+def health_ready(request):
+    """Readiness: database reachable and the schema has what ingestion writes.
+
+    A missing environmental_measurements.gateway_id means sql/fix-gateway-id.sql
+    has not been applied yet (every ingest would fail).
+    """
+    if request.method!='GET':return JsonResponse({'detail':'Method not allowed'},status=405)
+    try:
+        with connection.cursor() as cur:
+            cur.execute("SELECT table_name, column_name FROM information_schema.columns WHERE table_schema='smart_city_schema'")
+            present=set(cur.fetchall())
+    except DatabaseError:
+        return JsonResponse({'status':'error','database':'unavailable'},status=503)
+    missing=[f'{t}.{c}' for t,c in REQUIRED_COLUMNS if (t,c) not in present]
+    if missing:
+        hint='apply sql/fix-gateway-id.sql' if 'environmental_measurements.gateway_id' in missing else 'apply the schema'
+        return JsonResponse({'status':'error','database':'ok','missing':missing,'hint':hint},status=503)
+    return JsonResponse({'status':'ok','database':'ok'})
+
 @csrf_exempt
 def ingest(request):
     if request.method!='POST':return JsonResponse({'detail':'POST required'},status=405)

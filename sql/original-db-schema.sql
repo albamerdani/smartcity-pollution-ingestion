@@ -1,4 +1,4 @@
-``-- =========================================================
+-- =========================================================
 -- FINAL DATABASE SCHEMA
 -- PostgreSQL 16 + TimescaleDB
 -- Project: SmartCityPollution Monitoring System

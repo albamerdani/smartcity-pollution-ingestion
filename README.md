@@ -22,7 +22,7 @@ Django REST-style ingestion service for environmental readings from Raspberry Pi
 ## Architecture and data flow
 
 ```text
-Raspberry Pi nodes (elb_1, elb_2, korca_1, korca_2)
+Raspberry Pi nodes (elb_1, elb_2, korca_1, korca_2)  — over Tailscale
     │  sensors (DHT11, BMP280, UV, rain, sound, SDS011)
     ▼
 read_sensors.py
@@ -56,43 +56,42 @@ A successful request returns **HTTP 200** even when its event ID is a duplicate,
 - Creates or updates city, location, gateway and node records, then inserts raw events and typed measurements atomically.
 - Deduplicates retries using the event UUID; enforces the database's unique `(node_id, measured_at)` measurement rule.
 - Serves an OpenAPI 3.1 JSON document and Swagger UI.
-- Includes a Docker Compose service and opt-in database integration tests.
+- Concurrent submissions of the same event (HTTP POST + MQTT relay, retries) are answered `duplicate`, never 503.
+- `/health/ready/` checks the database **and** the schema (reports a missing `gateway_id` fix).
+- Includes a Docker Compose service bound to the VM's Tailscale IP and opt-in database integration tests.
+
+### Related repositories (deployed separately)
+
+| Repository | Role |
+|---|---|
+| `smart-city-pollution-raspberrypi` | Sensor nodes: POST to this API, publish the same event over MQTT |
+| `smartcity-pollution-ingestion` (this) | The only writer of `smart_city_schema` |
+| `smartcity-web` | Dashboards, map, ML forecasts — reads the database, consumes MQTT |
+
+Start order on the VM: database → **this service** → web app.
 
 ## Project layout
 
 ```text
-smartcity-delivery/
-├── README.md                       # overall Raspberry Pi + API documentation
-├── django_api/
-│   ├── .env.example                # runtime configuration template
-│   ├── Dockerfile
-│   ├── compose.yaml
-│   ├── manage.py
-│   ├── requirements.txt
-│   ├── openapi.json                 # OpenAPI 3.1 contract
-│   ├── config/
-│   │   ├── settings.py
-│   │   ├── urls.py
-│   │   └── wsgi.py
-│   ├── monitoring/
-│   │   ├── apps.py
-│   │   ├── models.py                # unmanaged models for existing tables
-│   │   ├── views.py                 # HTTP endpoints and API-key verification
-│   │   ├── services.py              # validation and transactional writes
-│   │   └── tests/
-│   │       ├── test_validation.py
-│   │       ├── test_endpoint.py
-│   │       └── test_database_integration.py
-│   └── sql/
-│       ├── original-db-schema.sql
-│       ├── fresh-install.sql
-│       ├── repair-existing-schema.sql
-│       └── provision-api-user.sql
-└── raspberry_pi/
-    ├── read_sensors.py
-    ├── read_sensors.original.py
-    ├── deploy-script.yaml
-    └── .env.example
+smartcity-pollution-ingestion/
+├── README.md
+├── .env.example                 # runtime configuration template (Tailscale example IP)
+├── Dockerfile
+├── compose.yaml                 # API only; PostgreSQL runs on the VM
+├── manage.py
+├── requirements.txt
+├── openapi.json                 # OpenAPI 3.1 contract
+├── config/                      # settings.py, urls.py, wsgi.py
+├── monitoring/
+│   ├── models.py                # unmanaged models for existing tables
+│   ├── views.py                 # endpoints, API-key verification, readiness
+│   ├── services.py              # validation and transactional, idempotent writes
+│   └── tests/                   # validation, endpoint, readiness/bridge, DB integration
+└── sql/
+    ├── original-db-schema.sql   # the schema as designed (has the gateway_id defect)
+    ├── fix-gateway-id.sql       # ** run once on the existing VM database **
+    ├── fresh-install.sql        # corrected schema for a NEW, empty database
+    └── provision-api-user.sql   # example of registering a node API key
 ```
 
 ## Prerequisites
@@ -105,17 +104,32 @@ smartcity-delivery/
 
 ## Database preparation
 
-### Existing database (recommended for this project)
+### Existing database (your VM) — apply `sql/fix-gateway-id.sql` once
 
-The supplied original schema contains an index on `environmental_measurements.gateway_id`, but the column is missing from its table definition. Apply the included targeted repair **after a backup and review**:
+`db-schema.sql` creates `idx_measurements_gateway_time` on
+`environmental_measurements.gateway_id`, but the table has no such column. On
+the VM that statement failed (`ERROR: column "gateway_id" does not exist`),
+so the column, its **foreign key to `gateways`** and the index are missing —
+and this service writes `gateway_id` on every insert, so ingestion fails until
+the fix is applied.
+
+The script adds the column, the foreign key (`ON DELETE SET NULL`) and the
+index, back-fills `gateway_id` of existing rows from their ingest event, and
+prints a verification line. It runs in one transaction, deletes nothing and is
+safe to run twice. Run it as the schema owner, after a backup:
 
 ```bash
-# From django_api/; use your actual DB name, user, and host
-psql -h <DB_HOST> -U <DB_ADMIN_USER> -d <DB_NAME> \
-  -v ON_ERROR_STOP=1 -f sql/repair-existing-schema.sql
+pg_dump -h <DB_HOST> -U <DB_ADMIN_USER> -d <DB_NAME> -n smart_city_schema -Fc -f smart_city_before_fix.dump
 ```
 
-The repair adds `gateway_id`, its foreign key to `gateways`, and the corresponding index. It does not delete existing measurement rows.
+```bash
+psql -h <DB_HOST> -U <DB_ADMIN_USER> -d <DB_NAME> -v ON_ERROR_STOP=1 -f sql/fix-gateway-id.sql
+```
+
+Expected last line: `1 | environmental_measurements_gateway_id_fkey | 1 | <n>`.
+It was verified against a TimescaleDB built from the original schema exactly as
+on the VM (including the failed index statement), applied twice, and checked
+that an unknown `gateway_id` is rejected and deleting a gateway sets `NULL`.
 
 ### New, empty database
 
@@ -130,7 +144,7 @@ psql -h <DB_HOST> -U <DB_ADMIN_USER> -d <DB_NAME> \
 
 ## Environment configuration
 
-From `django_api/`:
+From the repository root:
 
 ```bash
 cp .env.example .env
@@ -141,7 +155,7 @@ Edit `.env`:
 ```dotenv
 DJANGO_SECRET_KEY=replace-with-long-random-secret
 DJANGO_DEBUG=false
-DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,vm-host-or-ip
+DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,100.64.12.34
 
 DB_HOST=host.docker.internal
 DB_PORT=5432
@@ -152,7 +166,14 @@ DB_SSLMODE=prefer
 
 API_REQUIRE_HTTPS=false
 API_MAX_BODY_BYTES=262144
+
+API_BIND_ADDRESS=100.64.12.34
+API_PORT=8000
+INGEST_BRIDGE_USERNAMES=
 ```
+
+`100.64.12.34` is an **example**: replace it everywhere with your VM's Tailscale
+IP (`tailscale ip -4` on the VM).
 
 | Setting | Description |
 |---|---|
@@ -164,6 +185,8 @@ API_MAX_BODY_BYTES=262144
 | `DB_SSLMODE` | psycopg SSL mode (`prefer` by default); configure as required by your DB |
 | `API_REQUIRE_HTTPS` | Reject non-secure Django requests when `true`; needs correct TLS/proxy integration |
 | `API_MAX_BODY_BYTES` | Maximum request-body size (default 262144 bytes) |
+| `API_BIND_ADDRESS`, `API_PORT` | Where Compose publishes the API. The VM's **Tailscale IP** keeps it inside the tailnet (Pis, web app); `0.0.0.0` = all interfaces |
+| `INGEST_BRIDGE_USERNAMES` | Optional. API users allowed to post for **any** node (e.g. `mqtt-bridge` for the web app's MQTT relay). Empty = every key is scoped to its own node |
 
 **Connectivity:** PostgreSQL on the VM must listen on an address accessible from the container, permit the application role in `pg_hba.conf`, and have the relevant firewall permissions. Do not expose database port 5432 publicly simply to make containers connect.
 
@@ -194,13 +217,12 @@ Put the corresponding raw token in the `API_KEY` environment variable of **that*
 ## Run with Docker Compose
 
 ```bash
-cd django_api
 docker compose up --build -d
 docker compose ps
 docker compose logs -f api
 ```
 
-The container runs Gunicorn on port `8000`, and Compose publishes `8000:8000` on the host.
+The container runs Gunicorn on port `8000`; Compose publishes it on `API_BIND_ADDRESS:API_PORT` (your Tailscale IP).
 
 Verify service process availability:
 
@@ -214,12 +236,20 @@ Expected HTTP 200 body:
 {"status":"ok"}
 ```
 
-**Note:** `/health/` is a process/HTTP health check; it does **not** confirm PostgreSQL availability. Verify an authenticated ingestion request separately. In production, place the API behind a TLS reverse proxy and restrict network access as appropriate.
+Readiness (database **and** schema):
+
+```bash
+curl -i http://localhost:8000/health/ready/
+```
+
+`200 {"status":"ok","database":"ok"}`, or `503` with the missing columns — e.g.
+`"hint": "apply sql/fix-gateway-id.sql"`.
+
+**Note:** `/health/` alone is a process/HTTP health check; it does **not** confirm PostgreSQL availability. Verify an authenticated ingestion request separately. In production, place the API behind a TLS reverse proxy and restrict network access as appropriate.
 
 Local Python alternative:
 
 ```bash
-cd django_api
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
@@ -234,6 +264,7 @@ python manage.py runserver 127.0.0.1:8000
 | Method | Endpoint | Purpose | Authentication |
 |---|---|---|---|
 | `GET` | `/health/` | HTTP liveness status | None |
+| `GET` | `/health/ready/` | Database + schema readiness | None |
 | `POST` | `/api/v1/ingest/` | Accept one Raspberry Pi event | `X-Api-Key` |
 | `GET` | `/api/openapi.json` | OpenAPI 3.1 specification | None |
 | `GET` | `/api/docs/` | Swagger UI | None |
@@ -286,18 +317,43 @@ Possible `status` values on HTTP 200 are `created`, `duplicate`, and `measuremen
 
 ## Raspberry Pi integration
 
-The corresponding client is `../raspberry_pi/read_sensors.py`. Set its existing `.env` settings, including:
+The client lives in the separate **`smart-city-pollution-raspberrypi`**
+repository (`src/read_sensors.py`). On each Pi set in `.env`:
 
 ```dotenv
 NODE_NAME=elb_1
-PLACE=Pilot Site 1
-API_URL=https://YOUR_API_HOST/api/v1/ingest/
+API_URL=http://100.64.12.34:8000/api/v1/ingest/
 API_KEY=<RAW_NODE_API_KEY>
+CONN_CHECK_HOST=100.64.12.34
+CONN_CHECK_PORT=8000
 ```
 
-Refer to `../raspberry_pi/.env.example` for all required and optional settings (location, altitude, connectivity checks, SMTP alerts, etc.). In the deployed repository, preserve your original Raspberry Pi `requirements.txt` and its package versions: that file was not included in the original upload.
+`NODE_NAME` must equal the `api_users.username` of that Pi's key. Over
+Tailscale the traffic is encrypted end to end (WireGuard), so plain HTTP on
+the tailnet address is acceptable; use HTTPS if the API is ever exposed
+outside the tailnet.
 
-Existing behavior is preserved: five-minute sampling, CSV export, local SQLite buffer, reconnect flush, API retries, SMTP alerts and GPIO cleanup. Buffered events retain their event IDs so replay is idempotent. For the supplied GitHub Actions workflow, place the revised script and existing `requirements.txt` at the repository root, since its SCP step references those paths.
+Buffered events keep their event IDs, so replay is idempotent. The Pi
+publishes the same event over MQTT a moment before the HTTP POST; if a relay
+forwards it here as well, this service answers `duplicate` (also when both
+arrive concurrently).
+
+### Optional: MQTT relay from the web app
+
+The web app can forward MQTT readings here (useful for a node that only
+speaks MQTT). It uses one key for all nodes, so register it and allow it
+explicitly:
+
+```sql
+INSERT INTO smart_city_schema.api_users (username, full_name, token_hash, is_active)
+VALUES ('mqtt-bridge', 'Web app MQTT relay', '<SHA256_HEX_DIGEST>', true);
+```
+
+```dotenv
+INGEST_BRIDGE_USERNAMES=mqtt-bridge
+```
+
+Leave both unset if every Pi POSTs over HTTP (the default).
 
 ## Database mapping
 
@@ -321,10 +377,9 @@ Existing behavior is preserved: five-minute sampling, CSV export, local SQLite b
 Run checks with Python 3.12 and installed dependencies:
 
 ```bash
-cd django_api
 python3.12 -m pip install -r requirements.txt
 python3.12 manage.py check
-python3.12 manage.py test monitoring.tests.test_validation monitoring.tests.test_endpoint
+python3.12 manage.py test monitoring.tests.test_validation monitoring.tests.test_endpoint monitoring.tests.test_readiness_bridge
 ```
 
 An opt-in database integration test exists:
@@ -336,7 +391,11 @@ RUN_DB_INTEGRATION=1 python3.12 manage.py test \
 
 **Warning:** Run integration tests only with a dedicated, correctly initialized test database. Django's test runner may create a new test database lacking the external TimescaleDB schema; prepare an isolated test environment first. Do not target production for tests that create and delete records.
 
-The provided source delivery includes unit tests, but this README does not assert that Django runtime tests or a live database integration test have passed in your VM.
+The integration tests cover: idempotent replay, four concurrent submissions of
+the same event (one `created`, three `duplicate`, no errors), node scoping,
+bridge users and storing `gateway_id`. They pass against a TimescaleDB built from
+the original schema plus `sql/fix-gateway-id.sql`; this does not replace a
+check on your own VM.
 
 ## Operations, security, and troubleshooting
 
@@ -358,7 +417,7 @@ docker compose down
 | `422 API credential is not authorized for node` | DB `api_users.username` must match `node.node_name` exactly |
 | `422 Invalid numeric value` | Replace missing/non-finite sensor readings with JSON `null` |
 | `503 Database unavailable` | DB host/port, credentials, PostgreSQL listening address, `pg_hba.conf`, firewall, schema permissions |
-| Database failure involving `gateway_id` | Apply/review `sql/repair-existing-schema.sql` |
+| Database failure involving `gateway_id` | Apply `sql/fix-gateway-id.sql`; `/health/ready/` reports it |
 | `/health/` succeeds but ingestion fails | Health check does not query PostgreSQL; test authenticated POST |
 | Swagger UI not loading | External Swagger UI assets require CDN connectivity; use `/api/openapi.json` |
 | Raspberry Pi queue keeps growing | API address/reachability, node token, response status, Pi logs and `.env` |
@@ -377,6 +436,7 @@ docker compose down
 - The provided Compose project runs **the API only**, connecting to PostgreSQL already hosted in your VM; it does not start a new PostgreSQL container.
 - `api_users` does not carry an explicit node foreign key; authorization instead requires an exact match between the stored username and payload `node_name`.
 - Only the `raspberry_pi_api` source type is accepted by this endpoint.
+- With `INGEST_BRIDGE_USERNAMES` set, that key can submit for any node: protect it like an admin credential.
 - Alert/anomaly generation, dashboard UI, sensor calibration and administrative CRUD are outside this implementation.
 - A successful liveness check and syntactically valid project files are not evidence of a live end-to-end deployment.
 

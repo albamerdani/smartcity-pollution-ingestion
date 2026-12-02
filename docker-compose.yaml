@@ -3,7 +3,8 @@ services:
     build: .
     env_file: .env
     ports:
-      - "8000:8000"
+      # Published on the VM's Tailscale IP by default (API_BIND_ADDRESS in .env)
+      - "${API_BIND_ADDRESS:-0.0.0.0}:${API_PORT:-8000}:8000"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
