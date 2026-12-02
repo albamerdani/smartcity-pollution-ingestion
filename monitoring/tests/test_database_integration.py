@@ -16,15 +16,15 @@ class IngestDatabaseTests(TransactionTestCase):
         if os.getenv('RUN_DB_INTEGRATION')!='1': self.skipTest('Set RUN_DB_INTEGRATION=1 and provision existing schema')
         self.node='test_pi_'+uuid.uuid4().hex[:10]
         with connection.cursor() as cur:
-            cur.execute('INSERT INTO smart_city_schema.api_users (username,token_hash) VALUES (%s,%s) RETURNING id',[self.node,'integration-only'])
+            cur.execute('INSERT INTO smartcity.api_users (username,token_hash) VALUES (%s,%s) RETURNING id',[self.node,'integration-only'])
             self.user_id=cur.fetchone()[0]
     def tearDown(self):
         if not hasattr(self,'user_id'):return
         with connection.cursor() as cur:
-            cur.execute('DELETE FROM smart_city_schema.environmental_measurements WHERE node_id IN (SELECT id FROM smart_city_schema.nodes WHERE node_name=%s)',[self.node])
-            cur.execute('DELETE FROM smart_city_schema.ingest_events WHERE api_user_id=%s',[self.user_id])
-            cur.execute('DELETE FROM smart_city_schema.nodes WHERE node_name=%s',[self.node])
-            cur.execute('DELETE FROM smart_city_schema.api_users WHERE id=%s',[self.user_id])
+            cur.execute('DELETE FROM smartcity.environmental_measurements WHERE node_id IN (SELECT id FROM smartcity.nodes WHERE node_name=%s)',[self.node])
+            cur.execute('DELETE FROM smartcity.ingest_events WHERE api_user_id=%s',[self.user_id])
+            cur.execute('DELETE FROM smartcity.nodes WHERE node_name=%s',[self.node])
+            cur.execute('DELETE FROM smartcity.api_users WHERE id=%s',[self.user_id])
     def test_ingest_replay_is_idempotent(self):
         time=datetime.now(timezone.utc).isoformat()
         payload={'event_id':str(uuid.uuid4()),'node':{'node_name':self.node},'event_time':time,'received_at':time,
@@ -34,7 +34,7 @@ class IngestDatabaseTests(TransactionTestCase):
         self.assertEqual(first['status'],'created')
         self.assertEqual(second['status'],'duplicate')
         with connection.cursor() as cur:
-            cur.execute('SELECT count(*) FROM smart_city_schema.environmental_measurements WHERE node_id=(SELECT id FROM smart_city_schema.nodes WHERE node_name=%s)',[self.node])
+            cur.execute('SELECT count(*) FROM smartcity.environmental_measurements WHERE node_id=(SELECT id FROM smartcity.nodes WHERE node_name=%s)',[self.node])
             self.assertEqual(cur.fetchone()[0],1)
 
     def _payload(self, node=None):
@@ -74,19 +74,19 @@ class IngestDatabaseTests(TransactionTestCase):
             result = ingest_payload(self._payload(node=other), self.user_id)
         self.assertEqual(result['status'], 'created')
         with connection.cursor() as cur:
-            cur.execute('DELETE FROM smart_city_schema.environmental_measurements WHERE node_id IN (SELECT id FROM smart_city_schema.nodes WHERE node_name=%s)', [other])
-            cur.execute('DELETE FROM smart_city_schema.ingest_events WHERE node_name=%s', [other])
-            cur.execute('DELETE FROM smart_city_schema.nodes WHERE node_name=%s', [other])
+            cur.execute('DELETE FROM smartcity.environmental_measurements WHERE node_id IN (SELECT id FROM smartcity.nodes WHERE node_name=%s)', [other])
+            cur.execute('DELETE FROM smartcity.ingest_events WHERE node_name=%s', [other])
+            cur.execute('DELETE FROM smartcity.nodes WHERE node_name=%s', [other])
 
     def test_gateway_is_stored_on_measurement(self):
         payload = self._payload()
         payload['gateway'] = {'gateway_name': 'gw_' + self.node}
         ingest_payload(payload, self.user_id)
         with connection.cursor() as cur:
-            cur.execute('SELECT g.gateway_name FROM smart_city_schema.environmental_measurements m '
-                        'JOIN smart_city_schema.gateways g ON g.id = m.gateway_id WHERE m.ingest_id = %s', [payload['event_id']])
+            cur.execute('SELECT g.gateway_name FROM smartcity.environmental_measurements m '
+                        'JOIN smartcity.gateways g ON g.id = m.gateway_id WHERE m.ingest_id = %s', [payload['event_id']])
             self.assertEqual(cur.fetchone()[0], 'gw_' + self.node)
-            cur.execute('DELETE FROM smart_city_schema.environmental_measurements WHERE ingest_id=%s', [payload['event_id']])
-            cur.execute('DELETE FROM smart_city_schema.ingest_events WHERE id=%s', [payload['event_id']])
-            cur.execute('UPDATE smart_city_schema.nodes SET gateway_id=NULL WHERE node_name=%s', [self.node])
-            cur.execute('DELETE FROM smart_city_schema.gateways WHERE gateway_name=%s', ['gw_' + self.node])
+            cur.execute('DELETE FROM smartcity.environmental_measurements WHERE ingest_id=%s', [payload['event_id']])
+            cur.execute('DELETE FROM smartcity.ingest_events WHERE id=%s', [payload['event_id']])
+            cur.execute('UPDATE smartcity.nodes SET gateway_id=NULL WHERE node_name=%s', [self.node])
+            cur.execute('DELETE FROM smartcity.gateways WHERE gateway_name=%s', ['gw_' + self.node])

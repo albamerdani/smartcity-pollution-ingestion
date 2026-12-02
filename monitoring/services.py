@@ -126,51 +126,51 @@ def ingest_payload(payload, api_user_id, endpoint='/api/v1/ingest/'):
     with transaction.atomic():
         with connection.cursor() as cur:
             # A credential is scoped to its own node; avoids one node impersonating another.
-            cur.execute('SELECT username FROM smart_city_schema.api_users WHERE id=%s AND is_active=true', [api_user_id])
+            cur.execute('SELECT username FROM smartcity.api_users WHERE id=%s AND is_active=true', [api_user_id])
             row=cur.fetchone()
             if not row or (row[0] != node_name and row[0] not in bridge_usernames()):
                 raise IngestError('API credential is not authorized for node')
-            cur.execute('SELECT raw_payload_json FROM smart_city_schema.ingest_events WHERE id=%s', [event_id])
+            cur.execute('SELECT raw_payload_json FROM smartcity.ingest_events WHERE id=%s', [event_id])
             previous=cur.fetchone()
             if previous:
                 return _duplicate_or_conflict(previous, payload, event_id, node_name)
             city_id=None
             if city_name:
-                cur.execute('INSERT INTO smart_city_schema.cities (city_name,country_name) VALUES (%s,%s) ON CONFLICT (city_name) DO UPDATE SET country_name=EXCLUDED.country_name RETURNING id',
+                cur.execute('INSERT INTO smartcity.cities (city_name,country_name) VALUES (%s,%s) ON CONFLICT (city_name) DO UPDATE SET country_name=EXCLUDED.country_name RETURNING id',
                             [city_name,location.get('country_name') or 'Albania'])
                 city_id=cur.fetchone()[0]
             location_id=None
             if loc_name:
                 # NULL city_id does not participate in SQL UNIQUE; reuse an existing NULL-city location.
-                cur.execute('SELECT id FROM smart_city_schema.locations WHERE city_id IS NOT DISTINCT FROM %s AND location_name=%s ORDER BY id LIMIT 1', [city_id,loc_name])
+                cur.execute('SELECT id FROM smartcity.locations WHERE city_id IS NOT DISTINCT FROM %s AND location_name=%s ORDER BY id LIMIT 1', [city_id,loc_name])
                 existing=cur.fetchone()
                 if existing:
                     location_id=existing[0]
-                    cur.execute('UPDATE smart_city_schema.locations SET latitude=COALESCE(%s,latitude),longitude=COALESCE(%s,longitude),elevation_m=COALESCE(%s,elevation_m),description=COALESCE(%s,description) WHERE id=%s',
+                    cur.execute('UPDATE smartcity.locations SET latitude=COALESCE(%s,latitude),longitude=COALESCE(%s,longitude),elevation_m=COALESCE(%s,elevation_m),description=COALESCE(%s,description) WHERE id=%s',
                                 [location.get('latitude'),location.get('longitude'),location.get('elevation_m'),location.get('description') or decoded.get('description'),location_id])
                 else:
-                    cur.execute('INSERT INTO smart_city_schema.locations (city_id,location_name,latitude,longitude,elevation_m,description) VALUES (%s,%s,%s,%s,%s,%s) RETURNING id',
+                    cur.execute('INSERT INTO smartcity.locations (city_id,location_name,latitude,longitude,elevation_m,description) VALUES (%s,%s,%s,%s,%s,%s) RETURNING id',
                                 [city_id,loc_name,location.get('latitude'),location.get('longitude'),location.get('elevation_m'),location.get('description') or decoded.get('description')])
                     location_id=cur.fetchone()[0]
             gateway_id=None
             if gateway.get('gateway_name'):
-                cur.execute('INSERT INTO smart_city_schema.gateways (gateway_name,gateway_eui,location_id,gateway_type,network_server) VALUES (%s,%s,%s,%s,%s) ON CONFLICT (gateway_name) DO UPDATE SET location_id=COALESCE(EXCLUDED.location_id,smart_city_schema.gateways.location_id) RETURNING id',
+                cur.execute('INSERT INTO smartcity.gateways (gateway_name,gateway_eui,location_id,gateway_type,network_server) VALUES (%s,%s,%s,%s,%s) ON CONFLICT (gateway_name) DO UPDATE SET location_id=COALESCE(EXCLUDED.location_id,smartcity.gateways.location_id) RETURNING id',
                             [gateway['gateway_name'],gateway.get('gateway_eui'),location_id,gateway.get('gateway_type'),gateway.get('network_server')])
                 gateway_id=cur.fetchone()[0]
-            cur.execute('''INSERT INTO smart_city_schema.nodes
+            cur.execute('''INSERT INTO smartcity.nodes
                 (node_name,node_external_id,node_type,communication_type,location_id,gateway_id,microcontroller_model,firmware_version,script_version,network_server,identical_sensor_suite,meta)
                 VALUES (%s,%s,'raspberry_pi','http_api',%s,%s,%s,%s,%s,%s,%s,%s::jsonb)
                 ON CONFLICT (node_name) DO UPDATE SET
-                location_id=COALESCE(EXCLUDED.location_id,smart_city_schema.nodes.location_id),
-                gateway_id=COALESCE(EXCLUDED.gateway_id,smart_city_schema.nodes.gateway_id),
-                script_version=COALESCE(EXCLUDED.script_version,smart_city_schema.nodes.script_version),
-                firmware_version=COALESCE(EXCLUDED.firmware_version,smart_city_schema.nodes.firmware_version),
-                meta=COALESCE(EXCLUDED.meta,smart_city_schema.nodes.meta)
+                location_id=COALESCE(EXCLUDED.location_id,smartcity.nodes.location_id),
+                gateway_id=COALESCE(EXCLUDED.gateway_id,smartcity.nodes.gateway_id),
+                script_version=COALESCE(EXCLUDED.script_version,smartcity.nodes.script_version),
+                firmware_version=COALESCE(EXCLUDED.firmware_version,smartcity.nodes.firmware_version),
+                meta=COALESCE(EXCLUDED.meta,smartcity.nodes.meta)
                 RETURNING id''', [node_name,node_obj.get('node_external_id') or node_name,location_id,gateway_id,
                 node_obj.get('microcontroller_model'),node_obj.get('firmware_version'),node_obj.get('script_version'),
                 node_obj.get('network_server'),node_obj.get('identical_sensor_suite',True),json.dumps({'hostname':node_obj.get('hostname'),'os_release':node_obj.get('os_release')})])
             node_id=cur.fetchone()[0]
-            cur.execute('''INSERT INTO smart_city_schema.ingest_events
+            cur.execute('''INSERT INTO smartcity.ingest_events
                 (id,node_id,node_name,node_external_id,source_type,event_time,received_at,received_at_text,gateway_id,rssi,snr,fcnt,raw_payload_json,raw_sensor_json,decoded_payload_json,api_user_id,api_endpoint,http_status_code,parse_status)
                 VALUES (%s,%s,%s,%s,'raspberry_pi_api',%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s,200,'parsed')
                 ON CONFLICT (id) DO NOTHING RETURNING id''',
@@ -182,14 +182,14 @@ def ingest_payload(payload, api_user_id, endpoint='/api/v1/ingest/'):
                 # The same event arrived concurrently (e.g. HTTP POST and an MQTT
                 # relay of the same reading). PostgreSQL made this insert wait for
                 # the other transaction; report a duplicate instead of a 503.
-                cur.execute('SELECT raw_payload_json FROM smart_city_schema.ingest_events WHERE id=%s', [event_id])
+                cur.execute('SELECT raw_payload_json FROM smartcity.ingest_events WHERE id=%s', [event_id])
                 return _duplicate_or_conflict(cur.fetchone(), payload, event_id, node_name)
             names=['measured_at','ingest_id','node_id','source_type','received_at','gateway_id']+list(MEASUREMENT_FIELDS)+['decoded_payload_json']
             # Parameters are static allowlisted columns only.
             vals=[measured_at,event_id,node_id,'raspberry_pi_api',received_at,gateway_id]+[measurement[k] for k in MEASUREMENT_FIELDS]+[json.dumps(decoded)]
             columns=','.join(names)
             placeholders=','.join(['%s']*(len(names)-1)+['%s::jsonb'])
-            cur.execute(f'''INSERT INTO smart_city_schema.environmental_measurements ({columns}) VALUES ({placeholders})
+            cur.execute(f'''INSERT INTO smartcity.environmental_measurements ({columns}) VALUES ({placeholders})
                 ON CONFLICT (node_id,measured_at) DO NOTHING RETURNING id''', vals)
             measurement_row=cur.fetchone()
             return {'event_id':str(event_id),'status':'created' if measurement_row else 'measurement_already_exists',

@@ -14,7 +14,7 @@ class ApiUsers(models.Model):
     notes = models.TextField(null=True, blank=True)
     class Meta:
         managed = False
-        db_table = '"smart_city_schema"."api_users"'
+        db_table = '"smartcity"."api_users"'
 
 class Cities(models.Model):
     id = models.BigAutoField(primary_key=True)
@@ -23,7 +23,7 @@ class Cities(models.Model):
     notes = models.TextField(null=True, blank=True)
     class Meta:
         managed = False
-        db_table = '"smart_city_schema"."cities"'
+        db_table = '"smartcity"."cities"'
 
 class Locations(models.Model):
     id = models.BigAutoField(primary_key=True)
@@ -35,7 +35,7 @@ class Locations(models.Model):
     description = models.TextField(null=True, blank=True)
     class Meta:
         managed = False
-        db_table = '"smart_city_schema"."locations"'
+        db_table = '"smartcity"."locations"'
 
 class Gateways(models.Model):
     id = models.BigAutoField(primary_key=True)
@@ -48,7 +48,7 @@ class Gateways(models.Model):
     notes = models.TextField(null=True, blank=True)
     class Meta:
         managed = False
-        db_table = '"smart_city_schema"."gateways"'
+        db_table = '"smartcity"."gateways"'
 
 class Nodes(models.Model):
     id = models.BigAutoField(primary_key=True)
@@ -70,7 +70,7 @@ class Nodes(models.Model):
     notes = models.TextField(null=True, blank=True)
     class Meta:
         managed = False
-        db_table = '"smart_city_schema"."nodes"'
+        db_table = '"smartcity"."nodes"'
 
 class IngestEvents(models.Model):
     id = models.UUIDField(primary_key=True)
@@ -96,7 +96,7 @@ class IngestEvents(models.Model):
     parse_error = models.TextField(null=True, blank=True)
     class Meta:
         managed = False
-        db_table = '"smart_city_schema"."ingest_events"'
+        db_table = '"smartcity"."ingest_events"'
 
 class EnvironmentalMeasurements(models.Model):
     measured_at = models.DateTimeField(null=True, blank=True)
@@ -141,7 +141,7 @@ class EnvironmentalMeasurements(models.Model):
     gateway_id = models.BigIntegerField(null=True, blank=True)
     class Meta:
         managed = False
-        db_table = '"smart_city_schema"."environmental_measurements"'
+        db_table = '"smartcity"."environmental_measurements"'
 
 class AlertRules(models.Model):
     id = models.BigAutoField(primary_key=True)
@@ -154,7 +154,7 @@ class AlertRules(models.Model):
     notes = models.TextField(null=True, blank=True)
     class Meta:
         managed = False
-        db_table = '"smart_city_schema"."alert_rules"'
+        db_table = '"smartcity"."alert_rules"'
 
 class Alerts(models.Model):
     id = models.BigAutoField(primary_key=True)
@@ -173,7 +173,7 @@ class Alerts(models.Model):
     meta = models.JSONField(null=True, blank=True)
     class Meta:
         managed = False
-        db_table = '"smart_city_schema"."alerts"'
+        db_table = '"smartcity"."alerts"'
 
 class AnomalyEvents(models.Model):
     id = models.BigAutoField(primary_key=True)
@@ -187,4 +187,4 @@ class AnomalyEvents(models.Model):
     notes = models.TextField(null=True, blank=True)
     class Meta:
         managed = False
-        db_table = '"smart_city_schema"."anomaly_events"'
+        db_table = '"smartcity"."anomaly_events"'

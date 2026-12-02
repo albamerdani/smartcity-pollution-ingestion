@@ -39,8 +39,8 @@ read_sensors.py
                     │
                     ▼
              PostgreSQL 16 + TimescaleDB
-                ├── smart_city_schema.ingest_events       (raw payload)
-                ├── smart_city_schema.environmental_measurements (typed data)
+                ├── smartcity.ingest_events       (raw payload)
+                ├── smartcity.environmental_measurements (typed data)
                 ├── cities / locations / gateways / nodes
                 └── api_users
 ```
@@ -52,7 +52,7 @@ A successful request returns **HTTP 200** even when its event ID is a duplicate,
 - Receives enriched JSON with UUID event IDs, timezone-aware timestamps, node metadata, location, measurements, raw sensor readings, and optional diagnostic/log information.
 - Keeps unsupported sensor fields `null` rather than inventing readings.
 - Validates measurement field names, numeric types, finite values, latitude/longitude and humidity ranges.
-- Authenticates `X-Api-Key` against SHA-256 hashes in `smart_city_schema.api_users`; the authenticated `username` must equal the submitted `node_name`.
+- Authenticates `X-Api-Key` against SHA-256 hashes in `smartcity.api_users`; the authenticated `username` must equal the submitted `node_name`.
 - Creates or updates city, location, gateway and node records, then inserts raw events and typed measurements atomically.
 - Deduplicates retries using the event UUID; enforces the database's unique `(node_id, measured_at)` measurement rule.
 - Serves an OpenAPI 3.1 JSON document and Swagger UI.
@@ -65,7 +65,7 @@ A successful request returns **HTTP 200** even when its event ID is a duplicate,
 | Repository | Role |
 |---|---|
 | `smart-city-pollution-raspberrypi` | Sensor nodes: POST to this API, publish the same event over MQTT |
-| `smartcity-pollution-ingestion` (this) | The only writer of `smart_city_schema` |
+| `smartcity-pollution-ingestion` (this) | The only writer of `smartcity` |
 | `smartcity-web` | Dashboards, map, ML forecasts — reads the database, consumes MQTT |
 
 Start order on the VM: database → **this service** → web app.
@@ -98,7 +98,7 @@ smartcity-pollution-ingestion/
 
 - Python **3.12** for local execution, or Docker Engine and the Docker Compose plugin for container execution.
 - The supplied `requirements.txt` pins **Django 6.1.3** and specifies compatible dependency ranges for psycopg, python-dotenv, PyYAML and Gunicorn.
-- A reachable **PostgreSQL 16** instance with **TimescaleDB** and the `smart_city_schema` tables installed.
+- A reachable **PostgreSQL 16** instance with **TimescaleDB** and the `smartcity` tables installed.
 - A PostgreSQL role with appropriate access to the schema and tables; a separate administrative role is needed for the schema repair.
 - Network access from the Raspberry Pis to the API host/port, preferably through HTTPS or a secure private network.
 
@@ -119,7 +119,7 @@ prints a verification line. It runs in one transaction, deletes nothing and is
 safe to run twice. Run it as the schema owner, after a backup:
 
 ```bash
-pg_dump -h <DB_HOST> -U <DB_ADMIN_USER> -d <DB_NAME> -n smart_city_schema -Fc -f smart_city_before_fix.dump
+pg_dump -h <DB_HOST> -U <DB_ADMIN_USER> -d <DB_NAME> -n smartcity -Fc -f smart_city_before_fix.dump
 ```
 
 ```bash
@@ -192,7 +192,7 @@ IP (`tailscale ip -4` on the VM).
 
 ## Authentication and API keys
 
-The endpoint uses the `X-Api-Key` request header. It hashes the supplied token with SHA-256 and compares that digest to the active hashes stored in `smart_city_schema.api_users.token_hash`. Create **one token per node** and set the database `username` equal to that node's `NODE_NAME`.
+The endpoint uses the `X-Api-Key` request header. It hashes the supplied token with SHA-256 and compares that digest to the active hashes stored in `smartcity.api_users.token_hash`. Create **one token per node** and set the database `username` equal to that node's `NODE_NAME`.
 
 Generate a secure token and hash locally:
 
@@ -208,7 +208,7 @@ PY
 Insert **only the digest** into PostgreSQL:
 
 ```sql
-INSERT INTO smart_city_schema.api_users (username, full_name, token_hash, is_active)
+INSERT INTO smartcity.api_users (username, full_name, token_hash, is_active)
 VALUES ('elb_1', 'Elbasan Raspberry Pi 1', '<SHA256_HEX_DIGEST>', true);
 ```
 
@@ -345,7 +345,7 @@ speaks MQTT). It uses one key for all nodes, so register it and allow it
 explicitly:
 
 ```sql
-INSERT INTO smart_city_schema.api_users (username, full_name, token_hash, is_active)
+INSERT INTO smartcity.api_users (username, full_name, token_hash, is_active)
 VALUES ('mqtt-bridge', 'Web app MQTT relay', '<SHA256_HEX_DIGEST>', true);
 ```
 

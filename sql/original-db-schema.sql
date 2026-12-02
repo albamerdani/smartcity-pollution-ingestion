@@ -7,7 +7,7 @@
 CREATE EXTENSION IF NOT EXISTS timescaledb;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
-CREATE SCHEMA IF NOT EXISTS smart_city_schema;
+CREATE SCHEMA IF NOT EXISTS smartcity;
 
 -- =========================================================
 -- USERS / API AUTHENTICATION
@@ -15,7 +15,7 @@ CREATE SCHEMA IF NOT EXISTS smart_city_schema;
 -- Store only hashed tokens, not raw tokens.
 -- =========================================================
 
-CREATE TABLE IF NOT EXISTS smart_city_schema.api_users (
+CREATE TABLE IF NOT EXISTS smartcity.api_users (
     id                  BIGSERIAL PRIMARY KEY,
     username            TEXT NOT NULL UNIQUE,
     full_name           TEXT,
@@ -28,22 +28,22 @@ CREATE TABLE IF NOT EXISTS smart_city_schema.api_users (
 );
 
 CREATE INDEX IF NOT EXISTS idx_api_users_active
-    ON smart_city_schema.api_users (is_active);
+    ON smartcity.api_users (is_active);
 
 -- =========================================================
 -- DIMENSION TABLES
 -- =========================================================
 
-CREATE TABLE IF NOT EXISTS smart_city_schema.cities (
+CREATE TABLE IF NOT EXISTS smartcity.cities (
     id                  BIGSERIAL PRIMARY KEY,
     city_name           TEXT NOT NULL UNIQUE,
     country_name        TEXT NOT NULL DEFAULT 'Albania',
     notes               TEXT
 );
 
-CREATE TABLE IF NOT EXISTS smart_city_schema.locations (
+CREATE TABLE IF NOT EXISTS smartcity.locations (
     id                  BIGSERIAL PRIMARY KEY,
-    city_id             BIGINT REFERENCES smart_city_schema.cities(id) ON DELETE SET NULL,
+    city_id             BIGINT REFERENCES smartcity.cities(id) ON DELETE SET NULL,
     location_name       TEXT NOT NULL,
     latitude            DOUBLE PRECISION,
     longitude           DOUBLE PRECISION,
@@ -52,18 +52,18 @@ CREATE TABLE IF NOT EXISTS smart_city_schema.locations (
     UNIQUE (city_id, location_name)
 );
 
-CREATE TABLE IF NOT EXISTS smart_city_schema.gateways (
+CREATE TABLE IF NOT EXISTS smartcity.gateways (
     id                  BIGSERIAL PRIMARY KEY,
     gateway_name        TEXT NOT NULL UNIQUE,
     gateway_eui         TEXT,
-    location_id         BIGINT REFERENCES smart_city_schema.locations(id) ON DELETE SET NULL,
+    location_id         BIGINT REFERENCES smartcity.locations(id) ON DELETE SET NULL,
     gateway_type        TEXT,
     network_server      TEXT,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     notes               TEXT
 );
 
-CREATE TABLE IF NOT EXISTS smart_city_schema.nodes (
+CREATE TABLE IF NOT EXISTS smartcity.nodes (
     id                          BIGSERIAL PRIMARY KEY,
     node_name                   TEXT NOT NULL UNIQUE,
     node_external_id            TEXT,
@@ -74,8 +74,8 @@ CREATE TABLE IF NOT EXISTS smart_city_schema.nodes (
         communication_type IN ('http_api', 'lorawan', 'mqtt', 'other')
     ),
 
-    location_id                 BIGINT REFERENCES smart_city_schema.locations(id) ON DELETE SET NULL,
-    gateway_id                  BIGINT REFERENCES smart_city_schema.gateways(id) ON DELETE SET NULL,
+    location_id                 BIGINT REFERENCES smartcity.locations(id) ON DELETE SET NULL,
+    gateway_id                  BIGINT REFERENCES smartcity.gateways(id) ON DELETE SET NULL,
 
     microcontroller_model       TEXT,
     firmware_version            TEXT,
@@ -92,21 +92,21 @@ CREATE TABLE IF NOT EXISTS smart_city_schema.nodes (
 );
 
 CREATE INDEX IF NOT EXISTS idx_nodes_location_id
-    ON smart_city_schema.nodes (location_id);
+    ON smartcity.nodes (location_id);
 
 CREATE INDEX IF NOT EXISTS idx_nodes_gateway_id
-    ON smart_city_schema.nodes (gateway_id);
+    ON smartcity.nodes (gateway_id);
 
 -- =========================================================
 -- RAW INGEST EVENTS
 -- Stores full received JSON payloads
 -- =========================================================
 
-CREATE TABLE IF NOT EXISTS smart_city_schema.ingest_events (
+CREATE TABLE IF NOT EXISTS smartcity.ingest_events (
     id                          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     ingested_at                 TIMESTAMPTZ NOT NULL DEFAULT now(),
 
-    node_id                     BIGINT REFERENCES smart_city_schema.nodes(id) ON DELETE SET NULL,
+    node_id                     BIGINT REFERENCES smartcity.nodes(id) ON DELETE SET NULL,
     node_name                   TEXT,
     node_external_id            TEXT,
 
@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS smart_city_schema.ingest_events (
     received_at                 TIMESTAMPTZ,
     received_at_text            TEXT,
 
-    gateway_id                  BIGINT REFERENCES smart_city_schema.gateways(id) ON DELETE SET NULL,
+    gateway_id                  BIGINT REFERENCES smartcity.gateways(id) ON DELETE SET NULL,
     rssi                        DOUBLE PRECISION,
     snr                         DOUBLE PRECISION,
     fcnt                        BIGINT,
@@ -127,7 +127,7 @@ CREATE TABLE IF NOT EXISTS smart_city_schema.ingest_events (
     raw_sensor_json             JSONB,
     decoded_payload_json        JSONB,
 
-    api_user_id                 BIGINT REFERENCES smart_city_schema.api_users(id) ON DELETE SET NULL,
+    api_user_id                 BIGINT REFERENCES smartcity.api_users(id) ON DELETE SET NULL,
     api_endpoint                TEXT,
     http_status_code            INTEGER,
 
@@ -136,34 +136,34 @@ CREATE TABLE IF NOT EXISTS smart_city_schema.ingest_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_ingest_events_ingested_at
-    ON smart_city_schema.ingest_events (ingested_at DESC);
+    ON smartcity.ingest_events (ingested_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_ingest_events_event_time
-    ON smart_city_schema.ingest_events (event_time DESC);
+    ON smartcity.ingest_events (event_time DESC);
 
 CREATE INDEX IF NOT EXISTS idx_ingest_events_node_id
-    ON smart_city_schema.ingest_events (node_id);
+    ON smartcity.ingest_events (node_id);
 
 CREATE INDEX IF NOT EXISTS idx_ingest_events_api_user_id
-    ON smart_city_schema.ingest_events (api_user_id);
+    ON smartcity.ingest_events (api_user_id);
 
 CREATE INDEX IF NOT EXISTS idx_ingest_events_raw_payload_gin
-    ON smart_city_schema.ingest_events USING GIN (raw_payload_json);
+    ON smartcity.ingest_events USING GIN (raw_payload_json);
 
 CREATE INDEX IF NOT EXISTS idx_ingest_events_decoded_payload_gin
-    ON smart_city_schema.ingest_events USING GIN (decoded_payload_json);
+    ON smartcity.ingest_events USING GIN (decoded_payload_json);
 
 -- =========================================================
 -- MAIN TIMESCALE MEASUREMENTS TABLE
 -- Typed columns for analytics + JSON snapshot
 -- =========================================================
 
-CREATE TABLE IF NOT EXISTS smart_city_schema.environmental_measurements (
+CREATE TABLE IF NOT EXISTS smartcity.environmental_measurements (
     measured_at                 TIMESTAMPTZ NOT NULL,
     id                          BIGSERIAL,
 
-    ingest_id                   UUID REFERENCES smart_city_schema.ingest_events(id) ON DELETE SET NULL,
-    node_id                     BIGINT NOT NULL REFERENCES smart_city_schema.nodes(id) ON DELETE RESTRICT,
+    ingest_id                   UUID REFERENCES smartcity.ingest_events(id) ON DELETE SET NULL,
+    node_id                     BIGINT NOT NULL REFERENCES smartcity.nodes(id) ON DELETE RESTRICT,
 
     source_type                 TEXT NOT NULL CHECK (
         source_type IN ('raspberry_pi_api', 'arduino_lorawan', 'mqtt', 'other')
@@ -218,44 +218,44 @@ CREATE TABLE IF NOT EXISTS smart_city_schema.environmental_measurements (
 );
 
 SELECT create_hypertable(
-    'smart_city_schema.environmental_measurements',
+    'smartcity.environmental_measurements',
     'measured_at',
     if_not_exists => TRUE
 );
 
 CREATE INDEX IF NOT EXISTS idx_measurements_node_time
-    ON smart_city_schema.environmental_measurements (node_id, measured_at DESC);
+    ON smartcity.environmental_measurements (node_id, measured_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_measurements_gateway_time
-    ON smart_city_schema.environmental_measurements (gateway_id, measured_at DESC);
+    ON smartcity.environmental_measurements (gateway_id, measured_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_measurements_source_time
-    ON smart_city_schema.environmental_measurements (source_type, measured_at DESC);
+    ON smartcity.environmental_measurements (source_type, measured_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_measurements_received_at
-    ON smart_city_schema.environmental_measurements (received_at DESC);
+    ON smartcity.environmental_measurements (received_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_measurements_pm25
-    ON smart_city_schema.environmental_measurements (pm25_ug_m3);
+    ON smartcity.environmental_measurements (pm25_ug_m3);
 
 CREATE INDEX IF NOT EXISTS idx_measurements_pm10
-    ON smart_city_schema.environmental_measurements (pm10_ug_m3);
+    ON smartcity.environmental_measurements (pm10_ug_m3);
 
 CREATE INDEX IF NOT EXISTS idx_measurements_temp
-    ON smart_city_schema.environmental_measurements (temperature_c);
+    ON smartcity.environmental_measurements (temperature_c);
 
 CREATE INDEX IF NOT EXISTS idx_measurements_payload_gin
-    ON smart_city_schema.environmental_measurements USING GIN (decoded_payload_json);
+    ON smartcity.environmental_measurements USING GIN (decoded_payload_json);
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_measurements_node_measured_at
-    ON smart_city_schema.environmental_measurements (node_id, measured_at);
+    ON smartcity.environmental_measurements (node_id, measured_at);
 
 -- =========================================================
 -- ALERTING TABLES
 -- Nullable foreign keys because alert logic may be added later
 -- =========================================================
 
-CREATE TABLE IF NOT EXISTS smart_city_schema.alert_rules (
+CREATE TABLE IF NOT EXISTS smartcity.alert_rules (
     id                          BIGSERIAL PRIMARY KEY,
     rule_name                   TEXT NOT NULL UNIQUE,
     parameter_name              TEXT NOT NULL,
@@ -268,11 +268,11 @@ CREATE TABLE IF NOT EXISTS smart_city_schema.alert_rules (
     notes                       TEXT
 );
 
-CREATE TABLE IF NOT EXISTS smart_city_schema.alerts (
+CREATE TABLE IF NOT EXISTS smartcity.alerts (
     id                          BIGSERIAL PRIMARY KEY,
 
-    node_id                     BIGINT REFERENCES smart_city_schema.nodes(id) ON DELETE SET NULL,
-    rule_id                     BIGINT REFERENCES smart_city_schema.alert_rules(id) ON DELETE SET NULL,
+    node_id                     BIGINT REFERENCES smartcity.nodes(id) ON DELETE SET NULL,
+    rule_id                     BIGINT REFERENCES smartcity.alert_rules(id) ON DELETE SET NULL,
     measurement_id              BIGINT,
     measured_at                 TIMESTAMPTZ,
 
@@ -291,23 +291,23 @@ CREATE TABLE IF NOT EXISTS smart_city_schema.alerts (
 );
 
 CREATE INDEX IF NOT EXISTS idx_alerts_node_time
-    ON smart_city_schema.alerts (node_id, measured_at DESC);
+    ON smartcity.alerts (node_id, measured_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_alerts_rule_id
-    ON smart_city_schema.alerts (rule_id);
+    ON smartcity.alerts (rule_id);
 
 CREATE INDEX IF NOT EXISTS idx_alerts_status
-    ON smart_city_schema.alerts (status);
+    ON smartcity.alerts (status);
 
 -- =========================================================
 -- ANOMALY / ML EVENTS
 -- Nullable relations because ML/anomaly module may be added later
 -- =========================================================
 
-CREATE TABLE IF NOT EXISTS smart_city_schema.anomaly_events (
+CREATE TABLE IF NOT EXISTS smartcity.anomaly_events (
     id                          BIGSERIAL PRIMARY KEY,
 
-    node_id                     BIGINT REFERENCES smart_city_schema.nodes(id) ON DELETE SET NULL,
+    node_id                     BIGINT REFERENCES smartcity.nodes(id) ON DELETE SET NULL,
     measurement_id              BIGINT,
     measured_at                 TIMESTAMPTZ,
 
@@ -319,23 +319,23 @@ CREATE TABLE IF NOT EXISTS smart_city_schema.anomaly_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_anomaly_events_node_time
-    ON smart_city_schema.anomaly_events (node_id, measured_at DESC);
+    ON smartcity.anomaly_events (node_id, measured_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_anomaly_events_features_gin
-    ON smart_city_schema.anomaly_events USING GIN (features_snapshot);
+    ON smartcity.anomaly_events USING GIN (features_snapshot);
 
 -- =========================================================
 -- TIMESCALE COMPRESSION
 -- =========================================================
 
--- ALTER TABLE smart_city_schema.environmental_measurements
+-- ALTER TABLE smartcity.environmental_measurements
 -- SET (
     -- timescaledb.compress,
     -- timescaledb.compress_segmentby = 'node_id'
 -- );
 
 -- SELECT add_compression_policy(
-    -- 'smart_city_schema.environmental_measurements',
+    -- 'smartcity.environmental_measurements',
     -- INTERVAL '30 days',
     -- if_not_exists => TRUE
 -- );
@@ -346,7 +346,7 @@ CREATE INDEX IF NOT EXISTS idx_anomaly_events_features_gin
 -- =========================================================
 
 -- SELECT add_retention_policy(
---     'smart_city_schema.environmental_measurements',
+--     'smartcity.environmental_measurements',
 --     INTERVAL '2 years',
 --     if_not_exists => TRUE
 -- );
@@ -356,7 +356,7 @@ CREATE INDEX IF NOT EXISTS idx_anomaly_events_features_gin
 -- Uncomment later if needed for dashboards.
 -- =========================================================
 
--- CREATE MATERIALIZED VIEW smart_city_schema.measurements_hourly
+-- CREATE MATERIALIZED VIEW smartcity.measurements_hourly
 -- WITH (timescaledb.continuous) AS
 -- SELECT
 --     time_bucket('1 hour', measured_at) AS bucket,
@@ -369,7 +369,7 @@ CREATE INDEX IF NOT EXISTS idx_anomaly_events_features_gin
 --     avg(sound_index) AS avg_sound_index,
 --     max(pm25_ug_m3) AS max_pm25_ug_m3,
 --     max(pm10_ug_m3) AS max_pm10_ug_m3
--- FROM smart_city_schema.environmental_measurements
+-- FROM smartcity.environmental_measurements
 -- GROUP BY bucket, node_id;
 
 -- =========================================================
@@ -377,6 +377,6 @@ CREATE INDEX IF NOT EXISTS idx_anomaly_events_features_gin
 -- Adapt as needed.
 -- =========================================================
 
--- INSERT INTO smart_city_schema.cities (city_name)
+-- INSERT INTO smartcity.cities (city_name)
 -- VALUES ('Elbasan'), ('Tirana'), ('Durres')
 -- ON CONFLICT DO NOTHING;
