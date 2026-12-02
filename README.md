@@ -155,7 +155,7 @@ Edit `.env`:
 ```dotenv
 DJANGO_SECRET_KEY=replace-with-long-random-secret
 DJANGO_DEBUG=false
-DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,100.X.X.X
+DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,100.64.12.34
 
 DB_HOST=host.docker.internal
 DB_PORT=5432
@@ -167,12 +167,12 @@ DB_SSLMODE=prefer
 API_REQUIRE_HTTPS=false
 API_MAX_BODY_BYTES=262144
 
-API_BIND_ADDRESS=100.X.X.X
+API_BIND_ADDRESS=100.64.12.34
 API_PORT=8000
 INGEST_BRIDGE_USERNAMES=
 ```
 
-`100.X.X.X` is an **example**: replace it everywhere with your VM's Tailscale
+`100.64.12.34` is an **example**: replace it everywhere with your VM's Tailscale
 IP (`tailscale ip -4` on the VM).
 
 | Setting | Description |
@@ -322,9 +322,9 @@ repository (`src/read_sensors.py`). On each Pi set in `.env`:
 
 ```dotenv
 NODE_NAME=elb_1
-API_URL=http://100.X.X.X:8000/api/v1/ingest/
+API_URL=http://100.64.12.34:8000/api/v1/ingest/
 API_KEY=<RAW_NODE_API_KEY>
-CONN_CHECK_HOST=100.X.X.X
+CONN_CHECK_HOST=100.64.12.34
 CONN_CHECK_PORT=8000
 ```
 
